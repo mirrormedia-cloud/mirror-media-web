@@ -278,40 +278,74 @@ const PrivacyPolicy: React.FC = () => (
       </Section>
 
       <Section id="retention" title="11. Data retention">
-        <ul className="list-disc pl-6 space-y-1">
-          <li><strong>Account data and content:</strong> kept while your account is active, and deleted within 30 days after you delete your account.</li>
-          <li><strong>OAuth tokens and Google user data:</strong> kept only while the platform stays connected. When you disconnect a platform, we revoke the access at the platform (for Google, through Google's revoke endpoint) and erase the tokens immediately.</li>
-          <li><strong>YouTube statistics:</strong> kept in server memory for a few minutes only; not saved to our database.</li>
-          <li><strong>Server logs:</strong> kept for up to 90 days for security and debugging.</li>
-          <li><strong>Backups:</strong> deleted data may remain in encrypted backups for up to 30 more days before it is overwritten.</li>
-        </ul>
-        <p>We may keep some data longer only when the law requires it.</p>
+        <Sub title="Google and YouTube user data">
+          <p>
+            We keep Google/YouTube API data (OAuth tokens, your channel ID and title, and the IDs of
+            videos you uploaded through {SITE_NAME}) only while your YouTube account stays connected.
+          </p>
+          <p className="rounded-lg border border-brand-emerald/40 p-4 text-text-primary">
+            When you disconnect YouTube in the app, revoke {SITE_NAME}'s access, ask us to delete your
+            data, or delete your {SITE_NAME} account, we delete <strong>all</strong> Google/YouTube API
+            data we hold about you as soon as possible and <strong>always within 7 calendar days</strong>,
+            including from backups.
+          </p>
+          <ul className="list-disc pl-6 space-y-1">
+            <li><strong>Disconnect in the app:</strong> deleted immediately.</li>
+            <li><strong>Access revoked in your Google account:</strong> deleted automatically as soon as Google tells us the access was revoked, and within 7 calendar days.</li>
+            <li><strong>Deletion request or account deletion:</strong> deleted within 7 calendar days of your request.</li>
+            <li><strong>Backups:</strong> our database backups are kept for no more than 7 days and then permanently overwritten, so no Google/YouTube data remains in backups beyond 7 calendar days.</li>
+            <li><strong>YouTube statistics:</strong> never saved to our database; kept in server memory for a few minutes only.</li>
+          </ul>
+        </Sub>
+        <Sub title="Other data">
+          <ul className="list-disc pl-6 space-y-1">
+            <li><strong>Account data and content</strong> (your profile, uploaded videos and their metadata): kept while your account is active, and deleted within 30 days after you delete your account.</li>
+            <li><strong>Facebook, Instagram, TikTok and Telegram tokens:</strong> erased immediately when you disconnect that platform.</li>
+            <li><strong>Server logs:</strong> kept for up to 90 days for security and debugging. Logs never contain OAuth tokens.</li>
+          </ul>
+          <p>We may keep non-Google data longer only when the law requires it.</p>
+        </Sub>
       </Section>
 
       <Section id="deletion" title="12. Data deletion and revoking access">
-        <Sub title="Disconnect a platform">
+        <div className="rounded-lg border border-brand-emerald/40 p-4 text-text-primary space-y-2">
+          <p className="font-semibold">Important: deleting data stored by {SITE_NAME} does not affect data stored by YouTube.</p>
+          <p className="text-text-muted">
+            The steps below delete only the data that {SITE_NAME} stores. Videos, comments, playlists,
+            statistics and any other content or data on YouTube are not changed or deleted. To delete
+            content or data on YouTube, you must use YouTube directly (for example{' '}
+            <Ext href="https://studio.youtube.com">YouTube Studio</Ext>) or another authorized client
+            that supports deleting that data.
+          </p>
+        </div>
+        <Sub title="Option 1: Disconnect YouTube in the app (immediate)">
           <p>
-            Go to <em>Social Accounts</em> in {SITE_NAME} and click <em>Disconnect</em>. We revoke our
-            access and erase the tokens right away. Videos already published to your channel stay on
-            the platform; you can remove them there.
+            Go to <em>Social Accounts</em> in {SITE_NAME} and click <em>Disconnect</em> on YouTube. We
+            immediately revoke our access at Google and permanently delete your YouTube tokens, channel
+            ID and title, and the YouTube video IDs stored in your upload history.
           </p>
         </Sub>
-        <Sub title="Revoke access from your Google account">
+        <Sub title="Option 2: Revoke access from your Google account">
           <p>
-            You can remove {SITE_NAME}'s access to your Google account at any time at{' '}
+            Remove {SITE_NAME}'s access at any time at{' '}
             <Ext href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</Ext>.
-            After that, we can no longer reach your YouTube account. To also remove the data we stored,
-            disconnect in the app or ask us as described below.
+            We then can no longer reach your YouTube account, and we automatically delete the
+            Google/YouTube data we stored within 7 calendar days.
           </p>
         </Sub>
-        <Sub title="Delete your account and all data">
+        <Sub title="Option 3: Request deletion of your data or your account">
           <p>
-            Email <Mail /> from your registered email address with the subject "Delete my account".
-            We will confirm your request, then delete your account, your content, your connected
-            platform tokens and all Google user data we hold within 30 days, and email you when it is
-            done.
+            Email <Mail /> from your registered email address with the subject "Delete my data" (to
+            remove your Google/YouTube data only) or "Delete my account" (to remove everything). We
+            delete all Google/YouTube API data we hold about you <strong>within 7 calendar days</strong>{' '}
+            of your request, including from backups, and email you when it is done. For account
+            deletion, your other account data and content are deleted within 30 days.
           </p>
         </Sub>
+        <p>
+          Again, none of these options delete anything on YouTube. Your videos remain on your channel
+          until you delete them on YouTube.
+        </p>
       </Section>
 
       <Section id="cookies" title="13. Cookies and local storage">
