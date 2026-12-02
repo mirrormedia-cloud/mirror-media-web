@@ -20,7 +20,23 @@ export interface AutoPostConfig {
     auto_generate: true;
     enabled_at: string | null;
     updatedAt: string;
+    /** YouTube only — uploaded cookies.txt for the downloader's bot check. */
+    cookies: YtCookiesInfo | null;
 }
+
+export type YtCookiesInfo =
+    | { uploaded: false }
+    | {
+        uploaded: true;
+        file_name: string;
+        uploaded_at: string;
+        cookie_count: number;
+        login_cookies: string[];
+        expires_at: string | null;
+        status: "active" | "expired";
+        expired_at: string | null;
+        expired_reason: string | null;
+    };
 
 export interface AutoPostLog {
     id: string;
@@ -110,6 +126,20 @@ export const auto_post_service = {
     async preview(platform: AutoPostPlatform, topic?: string | null): Promise<ServiceEnvelope<AutoPostPreview>> {
         const res = await api_client.post("/api/auto-post/preview", { platform, ...(topic ? { topic } : {}) });
         return normalize_envelope<AutoPostPreview>(res.data);
+    },
+
+    async upload_cookies(file: File): Promise<ServiceEnvelope<YtCookiesInfo>> {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await api_client.post("/api/auto-post/youtube/cookies", form, {
+            headers: { "Content-Type": "multipart/form-data" },
+        });
+        return normalize_envelope<YtCookiesInfo>(res.data);
+    },
+
+    async delete_cookies(): Promise<ServiceEnvelope<YtCookiesInfo>> {
+        const res = await api_client.delete("/api/auto-post/youtube/cookies");
+        return normalize_envelope<YtCookiesInfo>(res.data);
     },
 
     async post_now(platform: AutoPostPlatform): Promise<ServiceEnvelope<AutoPostLog>> {

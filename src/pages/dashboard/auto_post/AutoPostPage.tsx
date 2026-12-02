@@ -9,6 +9,7 @@ import {
     auto_post_service, AutoPostConfig, AutoPostFrequency, AutoPostState, AutoPostPlatform, AutoPostPreview,
 } from '../../../services/auto_post_service';
 import { usePlatformAccess } from '../../../lib/platform_access';
+import { YtCookiesCard } from './YtCookiesCard';
 import { CommonSearchSelect, SearchSelectOption } from '../../../components/ui/CommonSearchSelect';
 import { ThemedTimePicker } from '../../../components/ui/ThemedTimePicker';
 import { WEEKDAY_OPTIONS } from '../schedules/scheduleMeta';
@@ -337,6 +338,13 @@ export default function AutoPostPage() {
                     title={!connected ? `Connect ${meta.label} first` : undefined}
                 />
             </div>
+
+            {is_yt && (
+                <YtCookiesCard
+                    cookies={config.cookies}
+                    on_change={(next) => set_state(s => s && ({ ...s, config: { ...s.config, cookies: next } }))}
+                />
+            )}
 
             {/* Settings */}
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-5 space-y-5">
