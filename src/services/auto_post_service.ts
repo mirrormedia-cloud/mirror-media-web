@@ -1,11 +1,15 @@
 import { api_client, normalize_envelope, ServiceEnvelope } from "@/lib/api_client";
 
 export type AutoPostFrequency = "every_day" | "every_week" | "every_month";
+export type AutoPostPlatform = "facebook" | "youtube";
 
 export interface AutoPostConfig {
     id: string;
+    platform: AutoPostPlatform;
     enabled: boolean;
     social_account_id: string | null;
+    /** YouTube only — topic id from `AutoPostState.topics`. */
+    topic: string | null;
     frequency: AutoPostFrequency;
     /** HH:MM in `timezone`. Length = posts per day. */
     post_times: string[];
@@ -20,9 +24,21 @@ export interface AutoPostConfig {
 
 export interface AutoPostLog {
     id: string;
+    platform: AutoPostPlatform;
     slot_key: string;
+    /** YouTube only — uploaded video title. */
+    title: string | null;
+    /** FB: post text · YT: video description. */
     content: string | null;
-    status: "pending" | "posted" | "failed";
+    topic: string | null;
+    source_video_id: string | null;
+    source_title: string | null;
+    source_channel: string | null;
+    source_url: string | null;
+    /** YT external-downloader flow — R2 key of the downloaded source. */
+    r2_key: string | null;
+    /** downloading/publishing — YouTube external-downloader flow. */
+    status: "pending" | "downloading" | "publishing" | "posted" | "failed";
     platform_post_id: string | null;
     post_url: string | null;
     error_message: string | null;
@@ -30,35 +46,74 @@ export interface AutoPostLog {
     createdAt: string;
 }
 
+export interface AutoPostAccount {
+    id: string;
+    page_id: string | null;
+    page_name: string | null;
+    channel_id: string | null;
+    name: string | null;
+}
+
+export interface AutoPostTopic {
+    id: string;
+    label: string;
+    emoji: string;
+}
+
 export interface AutoPostState {
+    platform: AutoPostPlatform;
     config: AutoPostConfig;
-    facebook_accounts: { id: string; page_id: string | null; page_name: string | null }[];
-    facebook_connected: boolean;
+    accounts: AutoPostAccount[];
+    connected: boolean;
+    topics: AutoPostTopic[];
     logs: AutoPostLog[];
 }
 
+export interface CcVideo {
+    video_id: string;
+    title: string;
+    channel_title: string;
+    published_at: string;
+    duration_sec: number;
+    view_count: number;
+    views_per_hour: number;
+    thumbnail_url: string | null;
+    url: string;
+}
+
+export interface AutoPostPreview {
+    message: string;
+    topic: string;
+    /** YouTube only. */
+    title?: string;
+    description?: string;
+    tags?: string[];
+    video?: CcVideo;
+    alternatives?: CcVideo[];
+}
+
 export type SaveAutoPostPayload = Partial<
-    Pick<AutoPostConfig, "enabled" | "social_account_id" | "frequency" | "post_times" | "weekdays" | "month_days" | "timezone">
+    Pick<AutoPostConfig, "enabled" | "social_account_id" | "topic" | "frequency" | "post_times" | "weekdays" | "month_days" | "timezone">
 >;
 
 export const auto_post_service = {
-    async get(): Promise<ServiceEnvelope<AutoPostState>> {
-        const res = await api_client.get("/api/auto-post");
+    async get(platform: AutoPostPlatform): Promise<ServiceEnvelope<AutoPostState>> {
+        const res = await api_client.get("/api/auto-post", { params: { platform } });
         return normalize_envelope<AutoPostState>(res.data);
     },
 
-    async save(payload: SaveAutoPostPayload): Promise<ServiceEnvelope<AutoPostConfig>> {
-        const res = await api_client.put("/api/auto-post", payload);
+    async save(platform: AutoPostPlatform, payload: SaveAutoPostPayload): Promise<ServiceEnvelope<AutoPostConfig>> {
+        const res = await api_client.put("/api/auto-post", { ...payload, platform });
         return normalize_envelope<AutoPostConfig>(res.data);
     },
 
-    async preview(): Promise<ServiceEnvelope<{ message: string; topic: string }>> {
-        const res = await api_client.post("/api/auto-post/preview", {});
-        return normalize_envelope(res.data);
+    async preview(platform: AutoPostPlatform, topic?: string | null): Promise<ServiceEnvelope<AutoPostPreview>> {
+        const res = await api_client.post("/api/auto-post/preview", { platform, ...(topic ? { topic } : {}) });
+        return normalize_envelope<AutoPostPreview>(res.data);
     },
 
-    async post_now(): Promise<ServiceEnvelope<AutoPostLog>> {
-        const res = await api_client.post("/api/auto-post/post-now", {});
+    async post_now(platform: AutoPostPlatform): Promise<ServiceEnvelope<AutoPostLog>> {
+        const res = await api_client.post("/api/auto-post/post-now", { platform });
         return normalize_envelope<AutoPostLog>(res.data);
     },
 };

@@ -172,7 +172,7 @@ export default function App() {
           <Route path="automation/new" element={<AutomationBuilderPage />} />
           <Route path="automation/:id/edit" element={<AutomationBuilderPage />} />
 
-          {/* Auto Post — AI text thoughts to Facebook on a schedule */}
+          {/* Auto Post — FB: AI text thoughts · YT: viral Creative-Commons videos, on a schedule */}
           <Route path="auto-post" element={<AutoPostPage />} />
 
           {/* Notifications */}

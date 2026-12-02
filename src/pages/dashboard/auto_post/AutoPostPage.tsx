@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
     Send, Facebook, AlertCircle, Loader2, Minus, Plus, Sparkles, Lock, Save,
-    RefreshCw, CheckCircle2, XCircle, Clock, ExternalLink,
+    RefreshCw, CheckCircle2, XCircle, Clock, ExternalLink, Youtube, Eye, Flame,
 } from 'lucide-react';
 import {
-    auto_post_service, AutoPostConfig, AutoPostFrequency, AutoPostState,
+    auto_post_service, AutoPostConfig, AutoPostFrequency, AutoPostState, AutoPostPlatform, AutoPostPreview,
 } from '../../../services/auto_post_service';
+import { usePlatformAccess } from '../../../lib/platform_access';
 import { CommonSearchSelect, SearchSelectOption } from '../../../components/ui/CommonSearchSelect';
 import { ThemedTimePicker } from '../../../components/ui/ThemedTimePicker';
 import { WEEKDAY_OPTIONS } from '../schedules/scheduleMeta';
@@ -20,7 +21,28 @@ const FREQUENCY_OPTIONS: SearchSelectOption[] = [
     { label: 'Every Month', value: 'every_month' },
 ];
 
-type Draft = Pick<AutoPostConfig, 'social_account_id' | 'frequency' | 'post_times' | 'weekdays' | 'month_days'>;
+type Draft = Pick<AutoPostConfig, 'social_account_id' | 'topic' | 'frequency' | 'post_times' | 'weekdays' | 'month_days'>;
+
+const PLATFORM_META: Record<AutoPostPlatform, {
+    label: string; account: string; icon: React.ElementType; color: string; bg: string; subtitle: string;
+}> = {
+    facebook: {
+        label: 'Facebook', account: 'Facebook Page', icon: Facebook, color: 'text-blue-400', bg: 'bg-blue-500/10',
+        subtitle: 'AI writes a thought with emojis & hashtags and posts it to your Facebook Page on schedule — text only, no media.',
+    },
+    youtube: {
+        label: 'YouTube', account: 'YouTube channel', icon: Youtube, color: 'text-red-400', bg: 'bg-red-500/10',
+        subtitle: 'Pick a topic — at each slot we find a trending Creative-Commons video in it, AI writes the title & description (with credit to the creator) and uploads it to your channel.',
+    },
+};
+
+function compact(n: number): string {
+    try { return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); } catch { return String(n); }
+}
+
+function duration_label(sec: number): string {
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
 
 function ordinal(n: number): string {
     const s = ['th', 'st', 'nd', 'rd'];
@@ -38,6 +60,7 @@ function default_time(idx: number, count: number): string {
 function draft_from(c: AutoPostConfig): Draft {
     return {
         social_account_id: c.social_account_id,
+        topic: c.topic ?? null,
         frequency: c.frequency,
         post_times: c.post_times.length ? c.post_times : ['10:00'],
         weekdays: c.weekdays,
@@ -75,6 +98,13 @@ const Switch: React.FC<{ checked: boolean; disabled?: boolean; busy?: boolean; o
 
 export default function AutoPostPage() {
     const navigate = useNavigate();
+    const access = usePlatformAccess();
+    const [search_params, set_search_params] = useSearchParams();
+    const available: AutoPostPlatform[] = (['facebook', 'youtube'] as AutoPostPlatform[]).filter(p => access.is_allowed(p));
+    const requested = search_params.get('platform') as AutoPostPlatform | null;
+    const platform: AutoPostPlatform = requested && available.includes(requested) ? requested : (available[0] ?? 'facebook');
+    const meta = PLATFORM_META[platform];
+    const is_yt = platform === 'youtube';
     const [loading, set_loading] = useState(true);
     const [state, set_state] = useState<AutoPostState | null>(null);
     const [draft, set_draft] = useState<Draft | null>(null);
@@ -82,12 +112,12 @@ export default function AutoPostPage() {
     const [toggling, set_toggling] = useState(false);
     const [previewing, set_previewing] = useState(false);
     const [posting, set_posting] = useState(false);
-    const [preview, set_preview] = useState<string | null>(null);
+    const [preview, set_preview] = useState<AutoPostPreview | null>(null);
 
     const load = useCallback(async (silent = false) => {
         if (!silent) set_loading(true);
         try {
-            const res = await auto_post_service.get();
+            const res = await auto_post_service.get(platform);
             if (res.success && res.data) {
                 set_state(res.data);
                 set_draft(draft_from(res.data.config));
@@ -97,12 +127,17 @@ export default function AutoPostPage() {
         } finally {
             if (!silent) set_loading(false);
         }
-    }, []);
+    }, [platform]);
 
-    useEffect(() => { void load(); }, [load]);
+    useEffect(() => {
+        set_state(null);
+        set_draft(null);
+        set_preview(null);
+        void load();
+    }, [load]);
 
     const config = state?.config ?? null;
-    const fb_connected = !!state?.facebook_connected;
+    const connected = !!state?.connected;
 
     const dirty = useMemo(() => {
         if (!config || !draft) return false;
@@ -115,13 +150,19 @@ export default function AutoPostPage() {
         if (draft.frequency === 'every_week' && draft.weekdays.length === 0) return 'Pick at least one weekday';
         if (draft.frequency === 'every_month' && draft.month_days.length === 0) return 'Pick at least one day of month';
         if (new Set(draft.post_times).size !== draft.post_times.length) return 'Post times must be different';
+        if (is_yt && !draft.topic) return 'Pick a topic';
         return null;
-    }, [draft]);
+    }, [draft, is_yt]);
 
     const account_options: SearchSelectOption[] = useMemo(
-        () => (state?.facebook_accounts ?? []).map(a => ({ label: a.page_name ?? a.page_id ?? 'Facebook Page', value: a.id })),
-        [state?.facebook_accounts],
+        () => (state?.accounts ?? []).map(a => ({ label: a.name ?? PLATFORM_META[platform].account, value: a.id })),
+        [state?.accounts, platform],
     );
+
+    const topic_label = useCallback((id: string | null) => {
+        const t = state?.topics.find(x => x.id === id);
+        return t ? `${t.emoji} ${t.label}` : (id ?? '');
+    }, [state?.topics]);
 
     const set_count = (n: number) => {
         const count = Math.max(1, Math.min(MAX_POSTS_PER_DAY, n));
@@ -149,7 +190,7 @@ export default function AutoPostPage() {
             toast.error(validation_error);
             return false;
         }
-        const res = await auto_post_service.save({ ...draft, timezone: browser_tz, ...extra });
+        const res = await auto_post_service.save(platform, { ...draft, timezone: browser_tz, ...extra });
         if (res.success && res.data) {
             set_state(s => s && ({ ...s, config: res.data! }));
             set_draft(draft_from(res.data));
@@ -171,8 +212,8 @@ export default function AutoPostPage() {
     }
 
     async function on_toggle(next: boolean) {
-        if (next && !fb_connected) {
-            toast.error('Connect a Facebook Page first');
+        if (next && !connected) {
+            toast.error(`Connect a ${meta.account} first`);
             return;
         }
         set_toggling(true);
@@ -192,8 +233,9 @@ export default function AutoPostPage() {
     async function on_preview() {
         set_previewing(true);
         try {
-            const res = await auto_post_service.preview();
-            if (res.success && res.data) set_preview(res.data.message);
+            const res = await auto_post_service.preview(platform, draft?.topic);
+            if (res.success && res.data) set_preview(res.data);
+            else toast.error(res.message || 'Preview failed');
         } catch (e: any) {
             toast.error(e?.message ?? 'AI generation failed');
         } finally {
@@ -204,8 +246,9 @@ export default function AutoPostPage() {
     async function on_post_now() {
         set_posting(true);
         try {
-            const res = await auto_post_service.post_now();
-            if (res.success) toast.success('Posted to Facebook');
+            const res = await auto_post_service.post_now(platform);
+            if (res.success) toast.success(res.message || `Posted to ${meta.label}`);
+            else toast.error(res.message || 'Post failed');
         } catch (e: any) {
             toast.error(e?.message ?? 'Post failed');
         } finally {
@@ -222,6 +265,7 @@ export default function AutoPostPage() {
         );
     }
 
+    const PlatformIcon = meta.icon;
     const per_label = draft.frequency === 'every_week' ? 'selected weekday' : draft.frequency === 'every_month' ? 'selected day' : 'day';
 
     return (
@@ -233,54 +277,97 @@ export default function AutoPostPage() {
                 </div>
                 <div>
                     <h1 className="text-xl font-bold text-text-main">Auto Post</h1>
-                    <p className="text-sm text-text-muted">AI writes a thought with emojis &amp; hashtags and posts it to your Facebook Page on schedule — text only, no media.</p>
+                    <p className="text-sm text-text-muted">{meta.subtitle}</p>
                 </div>
             </div>
 
-            {!fb_connected && (
+            {available.length > 1 && (
+                <div className="inline-flex rounded-xl border border-border-subtle bg-bg-surface p-1 gap-1">
+                    {available.map(p => {
+                        const m = PLATFORM_META[p];
+                        const Icon = m.icon;
+                        const active = p === platform;
+                        return (
+                            <button key={p} type="button"
+                                onClick={() => set_search_params(prev => { const n = new URLSearchParams(prev); n.set('platform', p); return n; }, { replace: true })}
+                                className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${active
+                                    ? `${m.bg} ${m.color}`
+                                    : 'text-text-muted hover:text-text-main'}`}>
+                                <Icon size={16} /> {m.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            {!connected && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5 flex flex-col sm:flex-row sm:items-center gap-4">
                     <AlertCircle size={28} className="text-amber-400 shrink-0" />
                     <div className="flex-1">
-                        <p className="font-semibold text-text-main">Facebook is not connected</p>
-                        <p className="text-sm text-text-muted">Connect a Facebook Page to turn on Auto Post.</p>
+                        <p className="font-semibold text-text-main">{meta.label} is not connected</p>
+                        <p className="text-sm text-text-muted">Connect a {meta.account} to turn on Auto Post.</p>
                     </div>
                     <button
                         onClick={() => navigate('/dashboard/social-accounts')}
                         className="px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium transition-colors"
                     >
-                        Connect Facebook
+                        Connect {meta.label}
                     </button>
                 </div>
             )}
 
             {/* On / Off */}
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-5 flex items-center gap-4">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center shrink-0">
-                    <Facebook size={20} className="text-blue-400" />
+                <div className={`w-10 h-10 rounded-xl ${meta.bg} flex items-center justify-center shrink-0`}>
+                    <PlatformIcon size={20} className={meta.color} />
                 </div>
                 <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-text-main">Facebook Auto Post</p>
+                    <p className="font-semibold text-text-main">{meta.label} Auto Post</p>
                     <p className="text-xs text-text-muted">
                         {config.enabled
-                            ? `ON · ${draft.post_times.length} post(s) per ${per_label} · ${config.timezone}`
-                            : fb_connected ? 'OFF — set your schedule below, then switch on' : 'Disabled until Facebook is connected'}
+                            ? `ON · ${draft.post_times.length} post(s) per ${per_label}${is_yt && config.topic ? ` · ${topic_label(config.topic)}` : ''} · ${config.timezone}`
+                            : connected ? 'OFF — set your schedule below, then switch on' : `Disabled until ${meta.label} is connected`}
                     </p>
                 </div>
                 <Switch
                     checked={config.enabled}
-                    disabled={!fb_connected && !config.enabled}
+                    disabled={!connected && !config.enabled}
                     busy={toggling}
                     onChange={on_toggle}
-                    title={!fb_connected ? 'Connect Facebook first' : undefined}
+                    title={!connected ? `Connect ${meta.label} first` : undefined}
                 />
             </div>
 
             {/* Settings */}
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-5 space-y-5">
+                {is_yt && (
+                    <section className="space-y-2">
+                        <label className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Topic</label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {state.topics.map(t => {
+                                const sel = draft.topic === t.id;
+                                return (
+                                    <button key={t.id} type="button"
+                                        onClick={() => { set_draft(d => d && ({ ...d, topic: t.id })); set_preview(null); }}
+                                        className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm text-left border transition-colors ${sel
+                                            ? 'border-red-500/60 bg-red-500/10 text-text-main'
+                                            : 'border-border-subtle text-text-muted hover:text-text-main'}`}>
+                                        <span className="text-lg leading-none">{t.emoji}</span>
+                                        <span className="font-medium">{t.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <p className="text-[11px] text-text-muted">
+                            Only Creative-Commons (CC BY) videos under 4 minutes are used, ranked by views per hour. Each video is posted once, with credit to the original creator.
+                        </p>
+                    </section>
+                )}
+
                 <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {account_options.length > 1 && (
                         <div className="space-y-2 md:col-span-2">
-                            <label className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Facebook Page</label>
+                            <label className="text-[11px] uppercase font-bold text-text-muted tracking-wider">{meta.account}</label>
                             <CommonSearchSelect
                                 options={account_options}
                                 value={draft.social_account_id ?? account_options[0]?.value ?? null}
@@ -380,7 +467,11 @@ export default function AutoPostPage() {
                         <p className="text-sm font-medium text-text-main flex items-center gap-1.5">
                             Auto generate content <Lock size={12} className="text-text-muted" />
                         </p>
-                        <p className="text-xs text-text-muted">AI writes every post (thought + emojis + hashtags). Always on.</p>
+                        <p className="text-xs text-text-muted">
+                            {is_yt
+                                ? 'AI writes every title, description & tags (with credit to the creator). Always on.'
+                                : 'AI writes every post (thought + emojis + hashtags). Always on.'}
+                        </p>
                     </div>
                     <Switch checked disabled onChange={() => { /* read-only */ }} title="Always on" />
                 </div>
@@ -407,20 +498,57 @@ export default function AutoPostPage() {
                         <button onClick={on_preview} disabled={previewing}
                             className="flex items-center gap-2 px-3 py-2 rounded-xl border border-border-subtle text-sm text-text-main hover:bg-text-muted/10 disabled:opacity-50">
                             {previewing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                            Generate preview
+                            {is_yt ? 'Find video' : 'Generate preview'}
                         </button>
-                        <button onClick={on_post_now} disabled={posting || !fb_connected}
-                            title={!fb_connected ? 'Connect Facebook first' : 'Generate a new post and publish now'}
+                        <button onClick={on_post_now} disabled={posting || !connected || (is_yt && !config.topic)}
+                            title={!connected ? `Connect ${meta.label} first`
+                                : is_yt && !config.topic ? 'Save a topic first'
+                                : is_yt ? 'Find, download and upload a video now (may take a few minutes)'
+                                : 'Generate a new post and publish now'}
                             className="flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed">
                             {posting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                             Post now
                         </button>
                     </div>
                 </div>
-                {preview ? (
-                    <pre className="whitespace-pre-wrap break-words font-sans text-sm text-text-main rounded-xl border border-border-subtle p-4">{preview}</pre>
+                {posting && is_yt && (
+                    <p className="text-xs text-amber-400">Finding, downloading and uploading the video — this can take a few minutes.</p>
+                )}
+                {preview?.video ? (
+                    <div className="space-y-3">
+                        <a href={preview.video.url} target="_blank" rel="noreferrer"
+                            className="flex flex-col sm:flex-row gap-3 rounded-xl border border-border-subtle p-3 hover:bg-text-muted/5">
+                            {preview.video.thumbnail_url && (
+                                <img src={preview.video.thumbnail_url} alt="" className="w-full sm:w-48 aspect-video object-cover rounded-lg shrink-0" />
+                            )}
+                            <div className="min-w-0 space-y-1">
+                                <p className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Source video (CC BY)</p>
+                                <p className="text-sm font-medium text-text-main line-clamp-2">{preview.video.title}</p>
+                                <p className="text-xs text-text-muted">{preview.video.channel_title}</p>
+                                <p className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
+                                    <span className="flex items-center gap-1"><Eye size={12} /> {compact(preview.video.view_count)}</span>
+                                    <span className="flex items-center gap-1 text-orange-400"><Flame size={12} /> {compact(preview.video.views_per_hour)}/hr</span>
+                                    <span>{duration_label(preview.video.duration_sec)}</span>
+                                    <span>{new Date(preview.video.published_at).toLocaleDateString()}</span>
+                                </p>
+                            </div>
+                        </a>
+                        <div className="rounded-xl border border-border-subtle p-4 space-y-2">
+                            <p className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Will be uploaded as</p>
+                            <p className="text-sm font-semibold text-text-main">{preview.title}</p>
+                            <pre className="whitespace-pre-wrap break-words font-sans text-sm text-text-main">{preview.description}</pre>
+                            {!!preview.tags?.length && <p className="text-xs text-text-muted">Tags: {preview.tags.join(', ')}</p>}
+                        </div>
+                        <p className="text-[11px] text-text-muted">Scheduled posts re-check trends at run time, so they may pick a different video.</p>
+                    </div>
+                ) : preview ? (
+                    <pre className="whitespace-pre-wrap break-words font-sans text-sm text-text-main rounded-xl border border-border-subtle p-4">{preview.message}</pre>
                 ) : (
-                    <p className="text-sm text-text-muted">Generate a preview to see what an auto post looks like. Preview is not posted.</p>
+                    <p className="text-sm text-text-muted">
+                        {is_yt
+                            ? 'Find the video that would be picked for this topic right now. Nothing is uploaded.'
+                            : 'Generate a preview to see what an auto post looks like. Preview is not posted.'}
+                    </p>
                 )}
             </div>
 
@@ -439,6 +567,8 @@ export default function AutoPostPage() {
                             {log.status === 'posted' && <span className="flex items-center gap-1 text-emerald-400"><CheckCircle2 size={14} /> Posted</span>}
                             {log.status === 'failed' && <span className="flex items-center gap-1 text-red-400"><XCircle size={14} /> Failed</span>}
                             {log.status === 'pending' && <span className="flex items-center gap-1 text-amber-400"><Clock size={14} /> Posting…</span>}
+                            {log.status === 'downloading' && <span className="flex items-center gap-1 text-amber-400"><Loader2 size={14} className="animate-spin" /> Downloading…</span>}
+                            {log.status === 'publishing' && <span className="flex items-center gap-1 text-amber-400"><Loader2 size={14} className="animate-spin" /> Uploading to YouTube…</span>}
                             <span className="text-text-muted">
                                 {log.slot_key.startsWith('manual:') ? 'Manual' : `Slot ${log.slot_key}`} · {new Date(log.posted_at ?? log.createdAt).toLocaleString()}
                             </span>
@@ -448,7 +578,25 @@ export default function AutoPostPage() {
                                 </a>
                             )}
                         </div>
-                        {log.content && <pre className="whitespace-pre-wrap break-words font-sans text-sm text-text-main">{log.content}</pre>}
+                        {log.title && <p className="text-sm font-semibold text-text-main">{log.title}</p>}
+                        {log.source_url && (
+                            <p className="text-xs text-text-muted">
+                                {log.topic && <span>{topic_label(log.topic)} · </span>}
+                                Source:{' '}
+                                <a href={log.source_url} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">
+                                    {log.source_title ?? log.source_video_id}
+                                </a>
+                                {log.source_channel && <span> by {log.source_channel}</span>}
+                            </p>
+                        )}
+                        {log.content && (is_yt ? (
+                            <details>
+                                <summary className="cursor-pointer text-xs text-text-muted">Description</summary>
+                                <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm text-text-main">{log.content}</pre>
+                            </details>
+                        ) : (
+                            <pre className="whitespace-pre-wrap break-words font-sans text-sm text-text-main">{log.content}</pre>
+                        ))}
                         {log.error_message && <p className="text-xs text-red-400">{log.error_message}</p>}
                     </div>
                 ))}

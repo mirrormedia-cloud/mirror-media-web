@@ -236,7 +236,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     { icon: Activity, label: 'Crons', path: '/dashboard/crons' },
     { icon: Zap, label: 'Automation', path: '/dashboard/automation' },
     // Facebook-only feature — hidden for review accounts that can't use Facebook.
-    ...(access.is_allowed('facebook') ? [{ icon: Send, label: 'Auto Post', path: '/dashboard/auto-post' }] : []),
+    ...(access.is_allowed('facebook') || access.is_allowed('youtube') ? [{ icon: Send, label: 'Auto Post', path: '/dashboard/auto-post' }] : []),
   ];
 
   useEffect(() => {
