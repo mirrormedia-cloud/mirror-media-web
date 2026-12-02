@@ -3,11 +3,14 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
     Send, Facebook, AlertCircle, Loader2, Minus, Plus, Sparkles, Lock, Save,
-    RefreshCw, CheckCircle2, XCircle, Clock, ExternalLink, Youtube, Eye, Flame,
+    RefreshCw, CheckCircle2, XCircle, Clock, ExternalLink, Youtube, Eye, Flame, ShieldCheck, Pencil, Trash2,
 } from 'lucide-react';
+import { useConfirm } from '../../../components/ui/ConfirmDialog';
 import {
     auto_post_service, AutoPostConfig, AutoPostFrequency, AutoPostState, AutoPostPlatform, AutoPostPreview,
+    TopicsResult, CustomTopicInput,
 } from '../../../services/auto_post_service';
+import { CustomTopicForm } from './CustomTopicForm';
 import { usePlatformAccess } from '../../../lib/platform_access';
 import { YtCookiesCard } from './YtCookiesCard';
 import { CommonSearchSelect, SearchSelectOption } from '../../../components/ui/CommonSearchSelect';
@@ -22,7 +25,7 @@ const FREQUENCY_OPTIONS: SearchSelectOption[] = [
     { label: 'Every Month', value: 'every_month' },
 ];
 
-type Draft = Pick<AutoPostConfig, 'social_account_id' | 'topic' | 'frequency' | 'post_times' | 'weekdays' | 'month_days'>;
+type Draft = Pick<AutoPostConfig, 'social_account_id' | 'topics' | 'creative_commons_only' | 'frequency' | 'post_times' | 'weekdays' | 'month_days'>;
 
 const PLATFORM_META: Record<AutoPostPlatform, {
     label: string; account: string; icon: React.ElementType; color: string; bg: string; subtitle: string;
@@ -33,7 +36,7 @@ const PLATFORM_META: Record<AutoPostPlatform, {
     },
     youtube: {
         label: 'YouTube', account: 'YouTube channel', icon: Youtube, color: 'text-red-400', bg: 'bg-red-500/10',
-        subtitle: 'Pick a topic — at each slot we find a trending Creative-Commons video in it, AI writes the title & description (with credit to the creator) and uploads it to your channel.',
+        subtitle: 'Pick one or more topics — at each slot we find a trending video in the next topic, AI writes the title & description (with credit to the creator) and uploads it to your channel. A video is never posted twice.',
     },
 };
 
@@ -61,7 +64,8 @@ function default_time(idx: number, count: number): string {
 function draft_from(c: AutoPostConfig): Draft {
     return {
         social_account_id: c.social_account_id,
-        topic: c.topic ?? null,
+        topics: c.topics ?? (c.topic ? [c.topic] : []),
+        creative_commons_only: c.creative_commons_only !== false,
         frequency: c.frequency,
         post_times: c.post_times.length ? c.post_times : ['10:00'],
         weekdays: c.weekdays,
@@ -100,6 +104,7 @@ const Switch: React.FC<{ checked: boolean; disabled?: boolean; busy?: boolean; o
 export default function AutoPostPage() {
     const navigate = useNavigate();
     const access = usePlatformAccess();
+    const confirm = useConfirm();
     const [search_params, set_search_params] = useSearchParams();
     const available: AutoPostPlatform[] = (['facebook', 'youtube'] as AutoPostPlatform[]).filter(p => access.is_allowed(p));
     const requested = search_params.get('platform') as AutoPostPlatform | null;
@@ -114,6 +119,8 @@ export default function AutoPostPage() {
     const [previewing, set_previewing] = useState(false);
     const [posting, set_posting] = useState(false);
     const [preview, set_preview] = useState<AutoPostPreview | null>(null);
+    /** null = closed, 'new' = add form, else id of the custom topic being edited. */
+    const [topic_form, set_topic_form] = useState<null | 'new' | string>(null);
 
     const load = useCallback(async (silent = false) => {
         if (!silent) set_loading(true);
@@ -134,6 +141,7 @@ export default function AutoPostPage() {
         set_state(null);
         set_draft(null);
         set_preview(null);
+        set_topic_form(null);
         void load();
     }, [load]);
 
@@ -151,7 +159,7 @@ export default function AutoPostPage() {
         if (draft.frequency === 'every_week' && draft.weekdays.length === 0) return 'Pick at least one weekday';
         if (draft.frequency === 'every_month' && draft.month_days.length === 0) return 'Pick at least one day of month';
         if (new Set(draft.post_times).size !== draft.post_times.length) return 'Post times must be different';
-        if (is_yt && !draft.topic) return 'Pick a topic';
+        if (is_yt && draft.topics.length === 0) return 'Pick at least one topic';
         return null;
     }, [draft, is_yt]);
 
@@ -162,7 +170,8 @@ export default function AutoPostPage() {
 
     const topic_label = useCallback((id: string | null) => {
         const t = state?.topics.find(x => x.id === id);
-        return t ? `${t.emoji} ${t.label}` : (id ?? '');
+        if (t) return `${t.emoji} ${t.label}`;
+        return id?.startsWith('custom_') ? '🏷️ Deleted topic' : (id ?? '');
     }, [state?.topics]);
 
     const set_count = (n: number) => {
@@ -231,10 +240,78 @@ export default function AutoPostPage() {
         }
     }
 
+    /** Apply a topics API result without wiping the user's other unsaved edits. */
+    function apply_topics_result(data: TopicsResult, select_id?: string, deselect_id?: string) {
+        set_state(s => s && ({ ...s, topics: data.topics, config: data.config }));
+        set_draft(d => d && ({
+            ...d,
+            topics: [
+                ...d.topics.filter(t => t !== deselect_id),
+                ...(select_id && !d.topics.includes(select_id) ? [select_id] : []),
+            ],
+        }));
+        set_preview(null);
+    }
+
+    async function on_topic_submit(input: CustomTopicInput): Promise<boolean> {
+        try {
+            const editing_id = topic_form && topic_form !== 'new' ? topic_form : null;
+            const res = editing_id
+                ? await auto_post_service.update_topic(editing_id, input)
+                : await auto_post_service.add_topic(input);
+            if (res.success && res.data) {
+                apply_topics_result(res.data, editing_id ? undefined : res.data.topic?.id);
+                toast.success(res.message || (editing_id ? 'Topic updated' : 'Topic added'));
+                set_topic_form(null);
+                return true;
+            }
+            toast.error(res.message || 'Failed to save topic');
+        } catch (e: any) {
+            toast.error(e?.message ?? 'Failed to save topic');
+        }
+        return false;
+    }
+
+    async function on_topic_delete(id: string, label: string) {
+        const ok = await confirm({
+            title: `Delete "${label}"?`,
+            message: 'The topic is removed from your list and from the selected topics. Past posts are not affected.',
+            confirm_label: 'Delete',
+            danger: true,
+        });
+        if (!ok) return;
+        try {
+            const res = await auto_post_service.delete_topic(id);
+            if (res.success && res.data) {
+                apply_topics_result(res.data, undefined, id);
+                if (topic_form === id) set_topic_form(null);
+                toast.success(res.message || 'Topic deleted');
+            }
+        } catch (e: any) {
+            toast.error(e?.message ?? 'Delete failed');
+        }
+    }
+
+    async function on_cc_toggle(next: boolean) {
+        if (!next) {
+            const ok = await confirm({
+                title: 'Allow non-Creative-Commons videos?',
+                message: 'Videos without a CC BY licence belong to their creators. Re-uploading them can trigger Content-ID claims, copyright strikes and channel termination. Credit is still added to the description, but that does not make it licensed.',
+                confirm_label: 'Allow any licence',
+                tone: 'warning',
+            });
+            if (!ok) return;
+        }
+        set_draft(d => d && ({ ...d, creative_commons_only: next }));
+        set_preview(null);
+    }
+
     async function on_preview() {
         set_previewing(true);
         try {
-            const res = await auto_post_service.preview(platform, draft?.topic);
+            const res = await auto_post_service.preview(platform, is_yt && draft
+                ? { topics: draft.topics, creative_commons_only: draft.creative_commons_only }
+                : {});
             if (res.success && res.data) set_preview(res.data);
             else toast.error(res.message || 'Preview failed');
         } catch (e: any) {
@@ -326,7 +403,7 @@ export default function AutoPostPage() {
                     <p className="font-semibold text-text-main">{meta.label} Auto Post</p>
                     <p className="text-xs text-text-muted">
                         {config.enabled
-                            ? `ON · ${draft.post_times.length} post(s) per ${per_label}${is_yt && config.topic ? ` · ${topic_label(config.topic)}` : ''} · ${config.timezone}`
+                            ? `ON · ${draft.post_times.length} post(s) per ${per_label}${is_yt && config.topics.length ? ` · ${config.topics.length === 1 ? topic_label(config.topics[0]!) : `${config.topics.length} topics`} · ${config.creative_commons_only ? 'CC only' : 'any licence'}` : ''} · ${config.timezone}`
                             : connected ? 'OFF — set your schedule below, then switch on' : `Disabled until ${meta.label} is connected`}
                     </p>
                 </div>
@@ -350,26 +427,100 @@ export default function AutoPostPage() {
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-5 space-y-5">
                 {is_yt && (
                     <section className="space-y-2">
-                        <label className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Topic</label>
+                        <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] uppercase font-bold text-text-muted tracking-wider">
+                                Topics · {draft.topics.length} selected
+                            </label>
+                            <div className="flex gap-3 text-[11px]">
+                                <button type="button" className="text-blue-400 hover:underline"
+                                    onClick={() => { set_draft(d => d && ({ ...d, topics: state.topics.map(t => t.id) })); set_preview(null); }}>
+                                    Select all
+                                </button>
+                                <button type="button" className="text-text-muted hover:text-text-main"
+                                    onClick={() => { set_draft(d => d && ({ ...d, topics: [] })); set_preview(null); }}>
+                                    Clear
+                                </button>
+                            </div>
+                        </div>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                             {state.topics.map(t => {
-                                const sel = draft.topic === t.id;
+                                const sel = draft.topics.includes(t.id);
                                 return (
-                                    <button key={t.id} type="button"
-                                        onClick={() => { set_draft(d => d && ({ ...d, topic: t.id })); set_preview(null); }}
-                                        className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm text-left border transition-colors ${sel
-                                            ? 'border-red-500/60 bg-red-500/10 text-text-main'
-                                            : 'border-border-subtle text-text-muted hover:text-text-main'}`}>
-                                        <span className="text-lg leading-none">{t.emoji}</span>
-                                        <span className="font-medium">{t.label}</span>
-                                    </button>
+                                    <div key={t.id} className="relative group">
+                                        <button type="button" aria-pressed={sel}
+                                            title={t.custom ? `Searches: "${t.query}"` : undefined}
+                                            onClick={() => {
+                                                set_draft(d => d && ({
+                                                    ...d,
+                                                    topics: d.topics.includes(t.id) ? d.topics.filter(x => x !== t.id) : [...d.topics, t.id],
+                                                }));
+                                                set_preview(null);
+                                            }}
+                                            className={`w-full h-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm text-left border transition-colors ${t.custom ? 'pr-14' : ''} ${sel
+                                                ? 'border-red-500/60 bg-red-500/10 text-text-main'
+                                                : 'border-border-subtle text-text-muted hover:text-text-main'}`}>
+                                            <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${sel ? 'bg-red-500 border-red-500' : 'border-text-muted/40'}`}>
+                                                {sel && <CheckCircle2 size={12} className="text-white" />}
+                                            </span>
+                                            <span className="text-lg leading-none">{t.emoji}</span>
+                                            <span className="font-medium min-w-0 truncate">{t.label}</span>
+                                        </button>
+                                        {t.custom && (
+                                            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5">
+                                                <button type="button" title="Edit topic"
+                                                    onClick={() => set_topic_form(t.id)}
+                                                    className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-text-muted/10">
+                                                    <Pencil size={12} />
+                                                </button>
+                                                <button type="button" title="Delete topic"
+                                                    onClick={() => void on_topic_delete(t.id, t.label)}
+                                                    className="p-1.5 rounded-lg text-text-muted hover:text-red-400 hover:bg-red-500/10">
+                                                    <Trash2 size={12} />
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
                                 );
                             })}
+                            {topic_form === null && (
+                                <button type="button" onClick={() => set_topic_form('new')}
+                                    className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm border border-dashed border-border-subtle text-text-muted hover:text-text-main hover:border-red-500/50">
+                                    <Plus size={14} /> Add your own topic
+                                </button>
+                            )}
                         </div>
+                        {topic_form !== null && (
+                            <CustomTopicForm
+                                key={topic_form}
+                                categories={state.categories ?? []}
+                                initial={topic_form === 'new' ? null : state.topics.find(t => t.id === topic_form) ?? null}
+                                on_submit={on_topic_submit}
+                                on_cancel={() => set_topic_form(null)}
+                            />
+                        )}
                         <p className="text-[11px] text-text-muted">
-                            Only Creative-Commons (CC BY) videos under 4 minutes are used, ranked by views per hour. Each video is posted once, with credit to the original creator.
+                            Each slot uses the next selected topic in turn (skipping one that has nothing new). Videos under 4 minutes, ranked by views per hour. A source video is never posted twice.
                         </p>
                     </section>
+                )}
+
+                {is_yt && (
+                    <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${draft.creative_commons_only ? 'border-border-subtle' : 'border-amber-500/40 bg-amber-500/5'}`}>
+                        <ShieldCheck size={18} className={draft.creative_commons_only ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'} />
+                        <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-text-main">Creative Commons only</p>
+                            <p className="text-xs text-text-muted">
+                                {draft.creative_commons_only
+                                    ? 'ON — only videos licensed CC BY (free to reuse with credit) are posted.'
+                                    : 'OFF — any video can be posted. Re-uploading copyrighted videos can get Content-ID claims, copyright strikes or channel termination.'}
+                            </p>
+                        </div>
+                        <Switch
+                            checked={draft.creative_commons_only}
+                            onChange={(v) => { void on_cc_toggle(v); }}
+                            title="Creative Commons only"
+                        />
+                    </div>
                 )}
 
                 <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -508,9 +659,9 @@ export default function AutoPostPage() {
                             {previewing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                             {is_yt ? 'Find video' : 'Generate preview'}
                         </button>
-                        <button onClick={on_post_now} disabled={posting || !connected || (is_yt && !config.topic)}
+                        <button onClick={on_post_now} disabled={posting || !connected || (is_yt && !config.topics.length)}
                             title={!connected ? `Connect ${meta.label} first`
-                                : is_yt && !config.topic ? 'Save a topic first'
+                                : is_yt && !config.topics.length ? 'Save at least one topic first'
                                 : is_yt ? 'Find, download and upload a video now (may take a few minutes)'
                                 : 'Generate a new post and publish now'}
                             className="flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed">
@@ -530,7 +681,9 @@ export default function AutoPostPage() {
                                 <img src={preview.video.thumbnail_url} alt="" className="w-full sm:w-48 aspect-video object-cover rounded-lg shrink-0" />
                             )}
                             <div className="min-w-0 space-y-1">
-                                <p className="text-[11px] uppercase font-bold text-text-muted tracking-wider">Source video (CC BY)</p>
+                                <p className="text-[11px] uppercase font-bold text-text-muted tracking-wider">
+                                    Source video ({preview.video.license === 'creativeCommon' ? 'CC BY' : 'standard licence'})
+                                </p>
                                 <p className="text-sm font-medium text-text-main line-clamp-2">{preview.video.title}</p>
                                 <p className="text-xs text-text-muted">{preview.video.channel_title}</p>
                                 <p className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
@@ -554,7 +707,7 @@ export default function AutoPostPage() {
                 ) : (
                     <p className="text-sm text-text-muted">
                         {is_yt
-                            ? 'Find the video that would be picked for this topic right now. Nothing is uploaded.'
+                            ? 'Find the video the next post would pick (next topic in turn). Nothing is uploaded.'
                             : 'Generate a preview to see what an auto post looks like. Preview is not posted.'}
                     </p>
                 )}
@@ -595,6 +748,12 @@ export default function AutoPostPage() {
                                     {log.source_title ?? log.source_video_id}
                                 </a>
                                 {log.source_channel && <span> by {log.source_channel}</span>}
+                                {log.source_license && (
+                                    <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold ${log.source_license === 'creativeCommon'
+                                        ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>
+                                        {log.source_license === 'creativeCommon' ? 'CC BY' : 'Standard licence'}
+                                    </span>
+                                )}
                             </p>
                         )}
                         {log.content && (is_yt ? (

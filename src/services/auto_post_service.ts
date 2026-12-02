@@ -10,6 +10,10 @@ export interface AutoPostConfig {
     social_account_id: string | null;
     /** YouTube only — topic id from `AutoPostState.topics`. */
     topic: string | null;
+    /** YouTube only — selected topic ids; slots rotate through them. */
+    topics: string[];
+    /** YouTube only — true: Creative-Commons videos only; false: any licence. */
+    creative_commons_only: boolean;
     frequency: AutoPostFrequency;
     /** HH:MM in `timezone`. Length = posts per day. */
     post_times: string[];
@@ -50,6 +54,7 @@ export interface AutoPostLog {
     source_video_id: string | null;
     source_title: string | null;
     source_channel: string | null;
+    source_license: string | null;
     source_url: string | null;
     /** YT external-downloader flow — R2 key of the downloaded source. */
     r2_key: string | null;
@@ -74,6 +79,29 @@ export interface AutoPostTopic {
     id: string;
     label: string;
     emoji: string;
+    /** true = user-defined (editable / deletable). */
+    custom: boolean;
+    /** Custom topics only. */
+    query?: string;
+    category_id?: string;
+}
+
+export interface YtCategory {
+    id: string;
+    label: string;
+}
+
+export interface CustomTopicInput {
+    label: string;
+    query?: string;
+    emoji?: string;
+    category_id?: string;
+}
+
+export interface TopicsResult {
+    topics: AutoPostTopic[];
+    config: AutoPostConfig;
+    topic?: AutoPostTopic;
 }
 
 export interface AutoPostState {
@@ -82,6 +110,7 @@ export interface AutoPostState {
     accounts: AutoPostAccount[];
     connected: boolean;
     topics: AutoPostTopic[];
+    categories: YtCategory[];
     logs: AutoPostLog[];
 }
 
@@ -95,6 +124,7 @@ export interface CcVideo {
     views_per_hour: number;
     thumbnail_url: string | null;
     url: string;
+    license: string;
 }
 
 export interface AutoPostPreview {
@@ -109,7 +139,7 @@ export interface AutoPostPreview {
 }
 
 export type SaveAutoPostPayload = Partial<
-    Pick<AutoPostConfig, "enabled" | "social_account_id" | "topic" | "frequency" | "post_times" | "weekdays" | "month_days" | "timezone">
+    Pick<AutoPostConfig, "enabled" | "social_account_id" | "topic" | "topics" | "creative_commons_only" | "frequency" | "post_times" | "weekdays" | "month_days" | "timezone">
 >;
 
 export const auto_post_service = {
@@ -123,9 +153,27 @@ export const auto_post_service = {
         return normalize_envelope<AutoPostConfig>(res.data);
     },
 
-    async preview(platform: AutoPostPlatform, topic?: string | null): Promise<ServiceEnvelope<AutoPostPreview>> {
-        const res = await api_client.post("/api/auto-post/preview", { platform, ...(topic ? { topic } : {}) });
+    async preview(
+        platform: AutoPostPlatform,
+        opts: { topics?: string[]; creative_commons_only?: boolean } = {},
+    ): Promise<ServiceEnvelope<AutoPostPreview>> {
+        const res = await api_client.post("/api/auto-post/preview", { platform, ...opts });
         return normalize_envelope<AutoPostPreview>(res.data);
+    },
+
+    async add_topic(input: CustomTopicInput): Promise<ServiceEnvelope<TopicsResult>> {
+        const res = await api_client.post("/api/auto-post/youtube/topics", input);
+        return normalize_envelope<TopicsResult>(res.data);
+    },
+
+    async update_topic(id: string, input: CustomTopicInput): Promise<ServiceEnvelope<TopicsResult>> {
+        const res = await api_client.put(`/api/auto-post/youtube/topics/${encodeURIComponent(id)}`, input);
+        return normalize_envelope<TopicsResult>(res.data);
+    },
+
+    async delete_topic(id: string): Promise<ServiceEnvelope<TopicsResult>> {
+        const res = await api_client.delete(`/api/auto-post/youtube/topics/${encodeURIComponent(id)}`);
+        return normalize_envelope<TopicsResult>(res.data);
     },
 
     async upload_cookies(file: File): Promise<ServiceEnvelope<YtCookiesInfo>> {
