@@ -142,15 +142,68 @@ export type SaveAutoPostPayload = Partial<
     Pick<AutoPostConfig, "enabled" | "social_account_id" | "topic" | "topics" | "creative_commons_only" | "frequency" | "post_times" | "weekdays" | "month_days" | "timezone">
 >;
 
+/**
+ * Fill fields an older backend may not send yet, so a frontend deployed
+ * ahead of the backend never crashes (e.g. `config.topics.length` on
+ * undefined blanked the whole page).
+ */
+export function normalize_config(raw: any): AutoPostConfig {
+    const c = (raw ?? {}) as Partial<AutoPostConfig>;
+    return {
+        ...(c as AutoPostConfig),
+        platform: (c.platform ?? "facebook") as AutoPostPlatform,
+        enabled: !!c.enabled,
+        social_account_id: c.social_account_id ?? null,
+        topic: c.topic ?? null,
+        topics: Array.isArray(c.topics) ? c.topics : c.topic ? [c.topic] : [],
+        creative_commons_only: c.creative_commons_only !== false,
+        frequency: (c.frequency ?? "every_day") as AutoPostFrequency,
+        post_times: Array.isArray(c.post_times) ? c.post_times : ["10:00"],
+        weekdays: Array.isArray(c.weekdays) ? c.weekdays : [],
+        month_days: Array.isArray(c.month_days) ? c.month_days : [],
+        timezone: c.timezone ?? "UTC",
+        cookies: c.cookies ?? null,
+    };
+}
+
+function normalize_state(raw: any, platform: AutoPostPlatform): AutoPostState {
+    const s = (raw ?? {}) as Partial<AutoPostState>;
+    return {
+        ...(s as AutoPostState),
+        platform: s.platform ?? platform,
+        config: normalize_config(s.config),
+        accounts: Array.isArray(s.accounts) ? s.accounts : [],
+        connected: !!s.connected,
+        topics: (Array.isArray(s.topics) ? s.topics : []).map(t => ({ ...t, custom: !!t.custom })),
+        categories: Array.isArray(s.categories) ? s.categories : [],
+        logs: Array.isArray(s.logs) ? s.logs : [],
+    };
+}
+
+function normalize_topics_result(env: ServiceEnvelope<TopicsResult>): ServiceEnvelope<TopicsResult> {
+    if (env.data) {
+        env.data = {
+            ...env.data,
+            topics: (Array.isArray(env.data.topics) ? env.data.topics : []).map(t => ({ ...t, custom: !!t.custom })),
+            config: normalize_config(env.data.config),
+        };
+    }
+    return env;
+}
+
 export const auto_post_service = {
     async get(platform: AutoPostPlatform): Promise<ServiceEnvelope<AutoPostState>> {
         const res = await api_client.get("/api/auto-post", { params: { platform } });
-        return normalize_envelope<AutoPostState>(res.data);
+        const env = normalize_envelope<AutoPostState>(res.data);
+        if (env.data) env.data = normalize_state(env.data, platform);
+        return env;
     },
 
     async save(platform: AutoPostPlatform, payload: SaveAutoPostPayload): Promise<ServiceEnvelope<AutoPostConfig>> {
         const res = await api_client.put("/api/auto-post", { ...payload, platform });
-        return normalize_envelope<AutoPostConfig>(res.data);
+        const env = normalize_envelope<AutoPostConfig>(res.data);
+        if (env.data) env.data = normalize_config(env.data);
+        return env;
     },
 
     async preview(
@@ -163,17 +216,17 @@ export const auto_post_service = {
 
     async add_topic(input: CustomTopicInput): Promise<ServiceEnvelope<TopicsResult>> {
         const res = await api_client.post("/api/auto-post/youtube/topics", input);
-        return normalize_envelope<TopicsResult>(res.data);
+        return normalize_topics_result(normalize_envelope<TopicsResult>(res.data));
     },
 
     async update_topic(id: string, input: CustomTopicInput): Promise<ServiceEnvelope<TopicsResult>> {
         const res = await api_client.put(`/api/auto-post/youtube/topics/${encodeURIComponent(id)}`, input);
-        return normalize_envelope<TopicsResult>(res.data);
+        return normalize_topics_result(normalize_envelope<TopicsResult>(res.data));
     },
 
     async delete_topic(id: string): Promise<ServiceEnvelope<TopicsResult>> {
         const res = await api_client.delete(`/api/auto-post/youtube/topics/${encodeURIComponent(id)}`);
-        return normalize_envelope<TopicsResult>(res.data);
+        return normalize_topics_result(normalize_envelope<TopicsResult>(res.data));
     },
 
     async upload_cookies(file: File): Promise<ServiceEnvelope<YtCookiesInfo>> {
